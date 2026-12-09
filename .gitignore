@@ -63,3 +63,8 @@ fastlane/test_output
 
 # binary
 gost-hotkey
+/GOST Transliterator.service/
+/GOST Transliterator.app/
+
+# macOS
+.DS_Store

@@ -1,11 +1,12 @@
 # ru-latin-transliterator
 Transliterate russian latin to cyrillic on macOS. The script follows [this](https://meganorm.ru/mega_doc/norm/gost_gosudarstvennyj-standart/21/gost_7_79-2000_iso_9-95_mezhgosudarstvennyy_standart_sistema.html) GOST-B standart
 
-- app (or terminal) must be added to Accessibility ("Device Control" in macOS 27+)
-- accessibility is not always available (e.g. in chrome)
+## Menu bar app
 
-```
-swiftc -O gost-hotkey.swift -o gost-hotkey; ./gost-hotkey
+Build the app, then move `GOST Transliterator.app` to Applications and open it. Allow Accessibility for it in Settings.
+
+```sh
+./build.sh
 ```
 
 ## Transliteration mappings
