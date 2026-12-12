@@ -22,7 +22,7 @@ enum Selection {
     private static let queue = DispatchQueue(label: "local.ru-latin-transliterator.selection")
     private static var pending = false // Read and written only on the main thread.
 
-    static func convertFrontmost(mode: ConversionMode, completion: @escaping (Bool) -> Void) {
+    static func convertFrontmost(mode: ConversionMode, selectAll: Bool, completion: @escaping (Bool) -> Void) {
         guard !pending, let target = NSWorkspace.shared.frontmostApplication else { return }
         pending = true
         queue.async {
@@ -39,9 +39,27 @@ enum Selection {
             AXUIElementSetMessagingTimeout(app, 1)
             let field: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute)
             if let field, isSecure(field) { return }
+            let window: AXUIElement? = attribute(app, kAXFocusedWindowAttribute)
 
-            converted = replaceUsingClipboard(in: app, field: field, target: target, mode: mode)
-            if !converted, let field, target.isActive, isFocused(field, in: app, by: kAXFocusedUIElementAttribute) {
+            func targetStillFocused() -> Bool {
+                guard target.isActive else { return false }
+                if let window, !isFocused(window, in: app, by: kAXFocusedWindowAttribute) { return false }
+                let current: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute)
+                if let current, isSecure(current) { return false }
+                if let field, let current { return CFEqual(field, current) }
+                return true
+            }
+
+            let canSendKeys = CGPreflightPostEventAccess() && waitForModifierRelease(in: target)
+            if selectAll {
+                guard canSendKeys, targetStillFocused(), postCommandKey(kVK_ANSI_A, to: target) else { return }
+                // Give the app time to update its selection before the Accessibility fallback reads it.
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if canSendKeys {
+                converted = replaceUsingClipboard(in: target, mode: mode, targetStillFocused: targetStillFocused)
+            }
+            if !converted, let field, targetStillFocused() {
                 converted = replaceSelectedText(in: field, in: app, target: target, mode: mode)
             }
         }
@@ -60,29 +78,18 @@ enum Selection {
         return result == .success && current != selected
     }
 
-    private static func replaceUsingClipboard(in app: AXUIElement, field: AXUIElement?,
-                                              target: NSRunningApplication, mode: ConversionMode) -> Bool {
-        guard CGPreflightPostEventAccess() else { return false }
-        let window: AXUIElement? = attribute(app, kAXFocusedWindowAttribute)
-
-        // Wait for the user to release the shortcut's modifiers before posting ⌘C.
+    private static func waitForModifierRelease(in target: NSRunningApplication) -> Bool {
         let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
         for _ in 0..<35 {
-            if CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty { break }
             guard target.isActive else { return false }
+            if CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty { return true }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        guard CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty else { return false }
+        return false
+    }
 
-        func targetStillFocused() -> Bool {
-            guard target.isActive else { return false }
-            if let window, !isFocused(window, in: app, by: kAXFocusedWindowAttribute) { return false }
-            let current: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute)
-            if let current, isSecure(current) { return false }
-            if let field, let current { return CFEqual(field, current) }
-            return true
-        }
-
+    private static func replaceUsingClipboard(in target: NSRunningApplication, mode: ConversionMode,
+                                              targetStillFocused: () -> Bool) -> Bool {
         guard targetStillFocused() else { return false }
 
         let board = NSPasteboard.general

@@ -30,7 +30,7 @@ final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Quit GOST Transliterator", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
         item.menu = menu
 
-        hotkey.onPress = { [weak self] mode in self?.convertSelection(mode) }
+        hotkey.onPress = { [weak self] shortcut in self?.convertSelection(shortcut) }
         startHotkey()
         if !AXIsProcessTrusted() {
             requestAccess()
@@ -39,7 +39,7 @@ final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func startHotkey() {
         hotkey.start()
-        toggle.state = hotkey.activeModes.isEmpty ? .off : .on
+        toggle.state = hotkey.activeShortcuts.isEmpty ? .off : .on
         status.title = hotkey.statusTitle
         NSLog("%@", status.title)
     }
@@ -50,13 +50,13 @@ final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func convertSelection(_ mode: ConversionMode) {
+    private func convertSelection(_ shortcut: ConversionShortcut) {
         guard AXIsProcessTrusted() else {
             status.title = "Hotkeys need Accessibility access"
             requestAccess()
             return
         }
-        Selection.convertFrontmost(mode: mode) { [weak self] converted in
+        Selection.convertFrontmost(mode: shortcut.mode, selectAll: shortcut.selectAll) { [weak self] converted in
             guard let self, self.toggle.state == .on else { return }
             self.status.title = converted ? self.hotkey.statusTitle : "Couldn’t replace the selection"
         }
@@ -83,17 +83,36 @@ final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-final class Hotkey {
-    var onPress: ((ConversionMode) -> Void)?
-    private var handler: EventHandlerRef?
-    private var registrations: [ConversionMode: EventHotKeyRef] = [:]
+enum ConversionShortcut: UInt32, CaseIterable {
+    case transliterateSelection = 1
+    case correctSelection
+    case transliterateAll
+    case correctAll
 
-    var activeModes: [ConversionMode] { ConversionMode.allCases.filter { registrations[$0] != nil } }
+    var mode: ConversionMode {
+        switch self {
+        case .transliterateSelection, .transliterateAll: return .transliterateOnly
+        case .correctSelection, .correctAll: return .transliterateAndCorrect
+        }
+    }
+
+    var selectAll: Bool { self == .transliterateAll || self == .correctAll }
+    var keyCode: UInt32 { UInt32(mode == .transliterateOnly ? kVK_ANSI_T : kVK_ANSI_R) }
+    var modifiers: UInt32 { UInt32(controlKey | cmdKey | (selectAll ? shiftKey : 0)) }
+    var label: String { (selectAll ? "⇧" : "") + (mode == .transliterateOnly ? "⌃⌘T" : "⌃⌘R") }
+}
+
+final class Hotkey {
+    var onPress: ((ConversionShortcut) -> Void)?
+    private var handler: EventHandlerRef?
+    private var registrations: [ConversionShortcut: EventHotKeyRef] = [:]
+
+    var activeShortcuts: [ConversionShortcut] { ConversionShortcut.allCases.filter { registrations[$0] != nil } }
 
     var statusTitle: String {
-        let active = activeModes.map(\.shortcut).joined(separator: ", ")
-        let unavailable = ConversionMode.allCases.filter { registrations[$0] == nil }
-            .map(\.shortcut).joined(separator: ", ")
+        let active = activeShortcuts.map(\.label).joined(separator: ", ")
+        let unavailable = ConversionShortcut.allCases.filter { registrations[$0] == nil }
+            .map(\.label).joined(separator: ", ")
         if active.isEmpty { return "Couldn’t register \(unavailable)" }
         if unavailable.isEmpty { return "Listening for \(active)" }
         return "Listening for \(active) · \(unavailable) unavailable"
@@ -109,19 +128,19 @@ final class Hotkey {
             var id = EventHotKeyID()
             let result = GetEventParameter(event, UInt32(kEventParamDirectObject), UInt32(typeEventHotKeyID),
                                            nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard result == noErr, id.signature == 0x474F5354, let mode = ConversionMode(rawValue: id.id) else {
+            guard result == noErr, id.signature == 0x474F5354, let shortcut = ConversionShortcut(rawValue: id.id) else {
                 return OSStatus(eventNotHandledErr)
             }
-            Unmanaged<Hotkey>.fromOpaque(context).takeUnretainedValue().onPress?(mode)
+            Unmanaged<Hotkey>.fromOpaque(context).takeUnretainedValue().onPress?(shortcut)
             return noErr
         }, 1, &event, context, &handler)
         guard handlerResult == noErr else { return }
 
-        for mode in ConversionMode.allCases {
-            let id = EventHotKeyID(signature: 0x474F5354, id: mode.rawValue) // GOST
+        for shortcut in ConversionShortcut.allCases {
+            let id = EventHotKeyID(signature: 0x474F5354, id: shortcut.rawValue) // GOST
             var registration: EventHotKeyRef?
-            if RegisterEventHotKey(mode.keyCode, UInt32(controlKey | cmdKey), id, target, 0, &registration) == noErr {
-                registrations[mode] = registration
+            if RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, id, target, 0, &registration) == noErr {
+                registrations[shortcut] = registration
             }
         }
         if registrations.isEmpty { stop() }
@@ -135,11 +154,6 @@ final class Hotkey {
     }
 
     deinit { stop() }
-}
-
-private extension ConversionMode {
-    var keyCode: UInt32 { UInt32(self == .transliterateOnly ? kVK_ANSI_T : kVK_ANSI_R) }
-    var shortcut: String { self == .transliterateOnly ? "⌃⌘T" : "⌃⌘R" }
 }
 
 let app = NSApplication.shared
