@@ -9,6 +9,8 @@ Build the app, then move `GOST Transliterator.app` to Applications and open it. 
 ./build.sh
 ```
 
+Select text in an editable field, press **⌃⌘T** to transliterate it only according to the table below, or **⌃⌘R** to transliterate according to the table and correct its russian spelling. Spelling mode uses the first macOS suggestion for each misspelled word. Words without a suggestion stay as they are.
+
 ## Transliteration mappings
 
 | Latin | Cyrillic |

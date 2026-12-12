@@ -30,32 +30,32 @@ final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Quit GOST Transliterator", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
         item.menu = menu
 
-        hotkey.onPress = { [weak self] in self?.convertSelection() }
+        hotkey.onPress = { [weak self] mode in self?.convertSelection(mode) }
         startHotkey()
     }
 
     private func startHotkey() {
-        let started = hotkey.start()
-        toggle.state = started ? .on : .off
-        status.title = started ? "Listening for ⌃⌘T" : "Couldn’t register ⌃⌘T"
-        NSLog(started ? "Listening for Control + Command + T" : "Could not register Control + Command + T")
+        hotkey.start()
+        toggle.state = hotkey.activeModes.isEmpty ? .off : .on
+        status.title = hotkey.statusTitle
+        NSLog("%@", status.title)
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         if !AXIsProcessTrusted(), toggle.state == .on {
-            status.title = "⌃⌘T needs Accessibility access"
+            status.title = "Hotkeys need Accessibility access"
         }
     }
 
-    private func convertSelection() {
+    private func convertSelection(_ mode: ConversionMode) {
         guard AXIsProcessTrusted() else {
-            status.title = "⌃⌘T needs Accessibility access"
+            status.title = "Hotkeys need Accessibility access"
             requestAccess()
             return
         }
-        Selection.convertFrontmost { [weak self] converted in
+        Selection.convertFrontmost(mode: mode) { [weak self] converted in
             guard let self, self.toggle.state == .on else { return }
-            self.status.title = converted ? "Listening for ⌃⌘T" : "Couldn’t replace the selection"
+            self.status.title = converted ? self.hotkey.statusTitle : "Couldn’t replace the selection"
         }
     }
 
@@ -81,36 +81,62 @@ final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 final class Hotkey {
-    var onPress: (() -> Void)?
+    var onPress: ((ConversionMode) -> Void)?
     private var handler: EventHandlerRef?
-    private var registration: EventHotKeyRef?
+    private var registrations: [ConversionMode: EventHotKeyRef] = [:]
 
-    func start() -> Bool {
-        guard registration == nil else { return true }
+    var activeModes: [ConversionMode] { ConversionMode.allCases.filter { registrations[$0] != nil } }
+
+    var statusTitle: String {
+        let active = activeModes.map(\.shortcut).joined(separator: ", ")
+        let unavailable = ConversionMode.allCases.filter { registrations[$0] == nil }
+            .map(\.shortcut).joined(separator: ", ")
+        if active.isEmpty { return "Couldn’t register \(unavailable)" }
+        if unavailable.isEmpty { return "Listening for \(active)" }
+        return "Listening for \(active) · \(unavailable) unavailable"
+    }
+
+    func start() {
+        guard handler == nil else { return }
         var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let target = GetApplicationEventTarget()
         let context = Unmanaged.passUnretained(self).toOpaque()
-        let handlerResult = InstallEventHandler(target, { _, _, context in
-            guard let context else { return OSStatus(eventNotHandledErr) }
-            Unmanaged<Hotkey>.fromOpaque(context).takeUnretainedValue().onPress?()
+        let handlerResult = InstallEventHandler(target, { _, event, context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            let result = GetEventParameter(event, UInt32(kEventParamDirectObject), UInt32(typeEventHotKeyID),
+                                           nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard result == noErr, id.signature == 0x474F5354, let mode = ConversionMode(rawValue: id.id) else {
+                return OSStatus(eventNotHandledErr)
+            }
+            Unmanaged<Hotkey>.fromOpaque(context).takeUnretainedValue().onPress?(mode)
             return noErr
         }, 1, &event, context, &handler)
-        guard handlerResult == noErr else { return false }
+        guard handlerResult == noErr else { return }
 
-        let id = EventHotKeyID(signature: 0x474F5354, id: 1) // GOST
-        let result = RegisterEventHotKey(UInt32(kVK_ANSI_T), UInt32(controlKey | cmdKey), id, target, 0, &registration)
-        if result != noErr { stop() }
-        return result == noErr
+        for mode in ConversionMode.allCases {
+            let id = EventHotKeyID(signature: 0x474F5354, id: mode.rawValue) // GOST
+            var registration: EventHotKeyRef?
+            if RegisterEventHotKey(mode.keyCode, UInt32(controlKey | cmdKey), id, target, 0, &registration) == noErr {
+                registrations[mode] = registration
+            }
+        }
+        if registrations.isEmpty { stop() }
     }
 
     func stop() {
-        if let registration { UnregisterEventHotKey(registration) }
+        for registration in registrations.values { UnregisterEventHotKey(registration) }
         if let handler { RemoveEventHandler(handler) }
-        registration = nil
+        registrations.removeAll()
         handler = nil
     }
 
     deinit { stop() }
+}
+
+private extension ConversionMode {
+    var keyCode: UInt32 { UInt32(self == .transliterateOnly ? kVK_ANSI_T : kVK_ANSI_R) }
+    var shortcut: String { self == .transliterateOnly ? "⌃⌘T" : "⌃⌘R" }
 }
 
 let app = NSApplication.shared

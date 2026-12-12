@@ -22,7 +22,7 @@ enum Selection {
     private static let queue = DispatchQueue(label: "local.ru-latin-transliterator.selection")
     private static var pending = false // Read and written only on the main thread.
 
-    static func convertFrontmost(completion: @escaping (Bool) -> Void) {
+    static func convertFrontmost(mode: ConversionMode, completion: @escaping (Bool) -> Void) {
         guard !pending, let target = NSWorkspace.shared.frontmostApplication else { return }
         pending = true
         queue.async {
@@ -40,17 +40,20 @@ enum Selection {
             let field: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute)
             if let field, isSecure(field) { return }
 
-            converted = replaceUsingClipboard(in: app, field: field, target: target)
+            converted = replaceUsingClipboard(in: app, field: field, target: target, mode: mode)
             if !converted, let field, target.isActive, isFocused(field, in: app, by: kAXFocusedUIElementAttribute) {
-                converted = replaceSelectedText(in: field)
+                converted = replaceSelectedText(in: field, in: app, target: target, mode: mode)
             }
         }
     }
 
-    private static func replaceSelectedText(in element: AXUIElement) -> Bool {
+    private static func replaceSelectedText(in element: AXUIElement, in app: AXUIElement,
+                                            target: NSRunningApplication, mode: ConversionMode) -> Bool {
         guard let selected: String = attribute(element, kAXSelectedTextAttribute), !selected.isEmpty else { return false }
-        let replacement = transliterate(selected)
+        let replacement = mode.convert(selected)
         guard replacement != selected else { return true }
+        guard target.isActive, isFocused(element, in: app, by: kAXFocusedUIElementAttribute),
+              attribute(element, kAXSelectedTextAttribute) as String? == selected else { return false }
         let result = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFString)
         let current: String? = attribute(element, kAXSelectedTextAttribute)
         if current == replacement { return true }
@@ -58,7 +61,7 @@ enum Selection {
     }
 
     private static func replaceUsingClipboard(in app: AXUIElement, field: AXUIElement?,
-                                              target: NSRunningApplication) -> Bool {
+                                              target: NSRunningApplication, mode: ConversionMode) -> Bool {
         guard CGPreflightPostEventAccess() else { return false }
         let window: AXUIElement? = attribute(app, kAXFocusedWindowAttribute)
 
@@ -110,7 +113,7 @@ enum Selection {
         }
         guard board.availableType(from: [.fileURL]) == nil,
               let selected = board.string(forType: .string), !selected.isEmpty else { return false }
-        let replacement = transliterate(selected)
+        let replacement = mode.convert(selected)
         guard replacement != selected else { return true }
         guard targetStillFocused(), board.changeCount == ownedChange else { return false }
         board.clearContents()
