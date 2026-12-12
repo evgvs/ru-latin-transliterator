@@ -3,13 +3,15 @@ Transliterate russian latin to cyrillic on macOS. The script follows [this](http
 
 ## Menu bar app
 
-Build the app, then move `GOST Transliterator.app` to Applications and open it. Allow Accessibility for it in Settings.
+Build the app, then move `GOST Transliterator.app` to Applications and open it. The app requests Accessibility access at launch if needed. You can also choose **Open Accessibility Settings…** from its menu bar menu.
 
 ```sh
 ./build.sh
 ```
 
 Select text in an editable field, press **⌃⌘T** to transliterate it only according to the table below, or **⌃⌘R** to transliterate according to the table and correct its russian spelling. Spelling mode uses the first macOS suggestion for each misspelled word. Words without a suggestion stay as they are.
+
+Edit `SpellingCorrections.json` to bundle custom spelling rules. In **⌃⌘R** mode, these whole-word rules take priority over the macOS spell checker.
 
 ## Transliteration mappings
 

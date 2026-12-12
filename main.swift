@@ -32,6 +32,9 @@ final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         hotkey.onPress = { [weak self] mode in self?.convertSelection(mode) }
         startHotkey()
+        if !AXIsProcessTrusted() {
+            requestAccess()
+        }
     }
 
     private func startHotkey() {
